@@ -254,13 +254,21 @@ function applyPunchBasedAttendance(){
    }
    row._punchStatus=finalOut?"PRESENT":"NOP";row._shiftDetected=shift;row._shiftEndMinutes=shiftEnd;
    row._punchInTime=formatTime(firstIn.minutes);row._punchOutTime=finalOut?formatTime(finalOut.minutes):"";
+   row._punchOutNextDay=finalOut?finalOut.dateKey!==dateKey:false;
   }
  }
 }
 function getPunchMissingCode(row,workplace){
- // Column P is authoritative: never create NP/NOP from misleading DSR summary cells.
+ // Column P is authoritative; never classify from the DSR's summary InTime/OutTime cells.
  if(row._punchStatus==="NP")return "NP";
  if(row._punchStatus==="NOP")return "NOP";
+ if(row._punchStatus==="PRESENT"){
+  const actualIn=parseExcelTime(row._punchInTime);
+  const actualOut=parseExcelTime(row._punchOutTime);
+  // Preserve the existing half-day rule using actual punches; an overnight OUT is not an early same-day exit.
+  if(actualIn!==null && actualOut!==null &&
+     (actualIn>=12*60 || (!row._punchOutNextDay && actualOut<=13*60)))return "HALF-NP";
+ }
  return "";
 }
 function runSearch(){
