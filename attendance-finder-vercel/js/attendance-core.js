@@ -258,9 +258,9 @@ function applyPunchBasedAttendance(){
  }
 }
 function getPunchMissingCode(row,workplace){
+ // Column P is authoritative: never create NP/NOP from misleading DSR summary cells.
  if(row._punchStatus==="NP")return "NP";
  if(row._punchStatus==="NOP")return "NOP";
- if(shortPunchIsHalfDayNP(row,workplace))return "HALF-NP";
  return "";
 }
 function runSearch(){
