@@ -187,6 +187,82 @@ function populateTimeColumns(){
   `The search will process each section separately.`
  );
 }
+function punchDateKey(date){
+ const d=toDateForSort(date);
+ if(!d)return "";
+ return String(d.getFullYear())+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+}
+function addPunchDays(date,days){
+ const d=toDateForSort(date);if(!d)return null;d.setDate(d.getDate()+days);return d;
+}
+function parsePunchRecordEvents(raw){
+ const events=[];const text=String(raw??"");
+ const re=/(\d{1,2}:\d{2})(?::\d{2})?\s*:\s*(in|out)\s*\(([^)]*)\)/gi;let match;
+ while((match=re.exec(text))!==null){
+  const minutes=parseExcelTime(match[1]);if(minutes===null)continue;
+  const direction=String(match[2]).toUpperCase(),label=String(match[3]||"").trim();
+  if(direction==="OUT" && /\bSE\b/i.test(label))continue;
+  events.push({minutes,direction,label});
+ }return events;
+}
+function classifyPunchShift(minutes){
+ if(minutes>=18*60+30)return "NIGHT";
+ if(minutes>=14*60)return "AFTERNOON";
+ if(minutes>=9*60+20)return "PRODUCTION";
+ if(minutes>=7*60)return "GENERAL";
+ if(minutes>=5*60)return "MORNING";
+ return "OVERNIGHT";
+}
+function getPunchShiftEndMinutes(shift){
+ if(shift==="MORNING")return 15*60+30;
+ if(shift==="AFTERNOON")return 22*60+30;
+ if(shift==="NIGHT"||shift==="OVERNIGHT")return 2*60+30;
+ return 18*60+30;
+}
+function applyPunchBasedAttendance(){
+ for(const [employeeId,rows] of employeeAllRows.entries()){
+  const rowByDate=new Map(),events=[];
+  const orderedRows=rows.slice().sort((a,b)=>{const da=toDateForSort(a._date),db=toDateForSort(b._date);return (da?da.getTime():0)-(db?db.getTime():0);});
+  for(const row of orderedRows){
+   const rowDate=toDateForSort(row._date);if(!rowDate)continue;
+   rowByDate.set(punchDateKey(rowDate),row);
+   let dayOffset=0,previousMinutes=null;
+   for(const event of parsePunchRecordEvents(row._punchRecords)){
+    if(previousMinutes!==null && previousMinutes-event.minutes>=6*60)dayOffset++;
+    const actualDate=addPunchDays(rowDate,dayOffset);if(!actualDate)continue;
+    events.push({date:actualDate,dateKey:punchDateKey(actualDate),minutes:event.minutes,direction:event.direction,label:event.label});
+    previousMinutes=event.minutes;
+   }
+  }
+  const uniqueEvents=new Map();
+  for(const event of events){const key=[event.dateKey,event.minutes,event.direction,event.label.toLowerCase()].join("|");if(!uniqueEvents.has(key))uniqueEvents.set(key,event);}
+  const chronological=[...uniqueEvents.values()].sort((a,b)=>{const da=toDateForSort(a.date),db=toDateForSort(b.date);return (da.getTime()+a.minutes*60000)-(db.getTime()+b.minutes*60000);});
+  for(const [dateKey,row] of rowByDate.entries()){
+   const dayEvents=chronological.filter(e=>e.dateKey===dateKey);
+   const inEvents=dayEvents.filter(e=>e.direction==="IN").sort((a,b)=>a.minutes-b.minutes);
+   if(!inEvents.length){row._punchStatus="NP";row._shiftDetected="";row._punchInTime="";row._punchOutTime="";continue;}
+   const firstIn=inEvents[0],shift=classifyPunchShift(firstIn.minutes),shiftEnd=getPunchShiftEndMinutes(shift);
+   const nextDate=addPunchDays(row._date,1),nextDateKey=nextDate?punchDateKey(nextDate):"";
+   const firstIndex=chronological.findIndex(e=>e.dateKey===dateKey&&e.minutes===firstIn.minutes&&e.direction==="IN");
+   let finalOut=null;
+   for(let i=firstIndex+1;i<chronological.length;i++){
+    const event=chronological[i],sameDay=event.dateKey===dateKey,nextDay=event.dateKey===nextDateKey;
+    if(!sameDay&&!nextDay)break;
+    if(nextDay&&event.minutes>6*60+30)break;
+    if(event.direction==="IN"&&nextDay)break;
+    if(event.direction==="OUT")finalOut=event;
+   }
+   row._punchStatus=finalOut?"PRESENT":"NOP";row._shiftDetected=shift;row._shiftEndMinutes=shiftEnd;
+   row._punchInTime=formatTime(firstIn.minutes);row._punchOutTime=finalOut?formatTime(finalOut.minutes):"";
+  }
+ }
+}
+function getPunchMissingCode(row,workplace){
+ if(row._punchStatus==="NP")return "NP";
+ if(row._punchStatus==="NOP")return "NOP";
+ if(shortPunchIsHalfDayNP(row,workplace))return "HALF-NP";
+ return "";
+}
 function runSearch(){
  currentPage=1;
  if(!masterEmployees.size)return alert("Upload a valid Master Sheet first.");
@@ -235,6 +311,7 @@ function runSearch(){
   const inTimeCol=findHeaderIndex(headers,["intime","in time","in-time"]);
   const outTimeCol=findHeaderIndex(headers,["outtime","out time","out-time"]);
   const dateCol=findHeaderIndex(headers,["att. date","att date","attendance date","date"]);
+  const punchRecordsCol=findHeaderIndex(headers,["punch records","punch record","punches"]);
 
   if(inTimeCol<0)continue;
 
@@ -274,7 +351,8 @@ function runSearch(){
     "_minutes":mins,
     "_date":dateValue,
     "_inTime":inValue,
-    "_outTime":outValue
+    "_outTime":outValue,
+    "_punchRecords":(punchRecordsCol>=0 ? row[punchRecordsCol] : (row[15]??""))
    };
    headers.forEach((h,i)=>attendance[h]=displayCellValue(row[i]));
 
@@ -291,6 +369,8 @@ function runSearch(){
    resultRows.push(attendance);
   }
  }
+
+ applyPunchBasedAttendance();
 
  resultHeaders=["Employee ID","Employee Name","Work Place","Arrival Time",
    ...getUniqueHeadersFromResult(resultRows)];
@@ -550,9 +630,7 @@ function downloadResults(){
    .filter(r => !isExcludedAttendanceDate(r._date, excludedDateKeys))
    .filter(r => isWithinNoPunchDateRange(r._date, noPunchRange))
    .filter(r => !isEmployeeWeeklyOff(r._date, masterEmployee.workingDays))
-   .filter(r => r._inTime===null || r._inTime===undefined || String(r._inTime).trim()==="" ||
-                r._outTime===null || r._outTime===undefined || String(r._outTime).trim()==="" ||
-                isFullDayNP(r) || shortPunchIsHalfDayNP(r, masterEmployee.workplace))
+   .filter(r => getPunchMissingCode(r,masterEmployee.workplace)!=="")
    .slice()
    .sort((a,b)=>{
     const da=toDateForSort(a._date), db=toDateForSort(b._date);
@@ -560,16 +638,9 @@ function downloadResults(){
    });
   const missingEntries=missingPunchRows.map(r=>{
    const day=dayOfAttendanceDate(r._date);
-   const inMissing=r._inTime===null || r._inTime===undefined || String(r._inTime).trim()==="";
-   const outMissing=r._outTime===null || r._outTime===undefined || String(r._outTime).trim()==="";
-   if(inMissing && outMissing)return {day,status:"NP",date:toDateForSort(r._date)};
-   if(!inMissing && outMissing)return {day,status:"NOP",date:toDateForSort(r._date)};
-   if(!isProCategory(masterEmployee.workplace) && !inMissing && !outMissing && isFullDayNP(r)){
-    return {day,status:"NP",date:toDateForSort(r._date)};
-   }
-   if(!inMissing && !outMissing && shortPunchIsHalfDayNP(r, masterEmployee.workplace)){
-    return {day:`${day}(0.5)${monthShort(r._date)}`,status:"HALF-NP",date:toDateForSort(r._date)};
-   }
+   const missingCode=getPunchMissingCode(r,masterEmployee.workplace);
+   if(missingCode==="NP"||missingCode==="NOP")return {day,status:missingCode,date:toDateForSort(r._date)};
+   if(missingCode==="HALF-NP")return {day:`${day}(0.5)${monthShort(r._date)}`,status:"HALF-NP",date:toDateForSort(r._date)};
    return null;
   }).filter(Boolean);
   const npDates=missingEntries.filter(e=>e.status==="NP").sort((a,b)=>(a.date?.getTime()||0)-(b.date?.getTime()||0));
@@ -643,9 +714,7 @@ function downloadResults(){
    .filter(r => !isExcludedAttendanceDate(r._date, excludedDateKeysForSummary))
    .filter(r => isWithinNoPunchDateRange(r._date, noPunchRange))
    .filter(r => !isEmployeeWeeklyOff(r._date, masterEmployee.workingDays))
-   .filter(r => r._inTime===null || r._inTime===undefined || String(r._inTime).trim()==="" ||
-                r._outTime===null || r._outTime===undefined || String(r._outTime).trim()==="" ||
-                (!isProCategory(masterEmployee.workplace) && isFullDayNP(r)) || shortPunchIsHalfDayNP(r, masterEmployee.workplace))
+   .filter(r => getPunchMissingCode(r,masterEmployee.workplace)!=="")
    .slice()
    .sort((a,b) => {
     const da=toDateForSort(a._date), db=toDateForSort(b._date);
@@ -654,18 +723,9 @@ function downloadResults(){
   if(!missingPunchRows.length) continue;
   const entries=missingPunchRows.map(r=>{
    const day=dayOfAttendanceDate(r._date);
-   const inMissing=r._inTime===null || r._inTime===undefined || String(r._inTime).trim()==="";
-   const outMissing=r._outTime===null || r._outTime===undefined || String(r._outTime).trim()==="";
-   // NP = no punch for the whole day (both InTime and OutTime missing).
-   // NOP = no out punch (InTime exists but OutTime is missing).
-   let status=inMissing && outMissing ? "NP" : (!inMissing && outMissing ? "NOP" : null);
-   const fullDayNP=!isProCategory(masterEmployee.workplace) && !inMissing && !outMissing && isFullDayNP(r);
-   const halfDayNP=!inMissing && !outMissing && shortPunchIsHalfDayNP(r);
-   const displayDay=halfDayNP ? `${day}(0.5)${monthShort(r._date)}` : day;
-   if(fullDayNP)status="NP";
-   if(halfDayNP)status="HALF-NP";
-   return status ? {day:displayDay, status, sortDate:toDateForSort(r._date)} : null;
-  }).filter(Boolean);
+   const status=getPunchMissingCode(r,masterEmployee.workplace);
+   const displayDay=status==="HALF-NP"?`${day}(0.5)${monthShort(r._date)}`:day;
+   return status?{day:displayDay,status,sortDate:toDateForSort(r._date)}:null;  }).filter(Boolean);
 
   // List dates in ascending order. Put full-day NP dates first, then append NOP dates at the end.
   const npEntries=entries.filter(e=>e.status==="NP").sort((a,b)=>(a.sortDate?.getTime()||0)-(b.sortDate?.getTime()||0));
@@ -706,14 +766,9 @@ function downloadNoPunchesMasterOrder(){
 
   const entries=eligibleRows.map(r=>{
    const day=dayOfAttendanceDate(r._date);
-   const inMissing=r._inTime===null||r._inTime===undefined||String(r._inTime).trim()==="";
-   const outMissing=r._outTime===null||r._outTime===undefined||String(r._outTime).trim()==="";
-   if(inMissing&&outMissing)return {day,status:"NP",date:toDateForSort(r._date)};
-   if(!inMissing&&outMissing)return {day,status:"NOP",date:toDateForSort(r._date)};
-   if(!isProCategory(emp.workplace)&&!inMissing&&!outMissing&&isFullDayNP(r))return {day,status:"NP",date:toDateForSort(r._date)};
-   if(!inMissing&&!outMissing&&shortPunchIsHalfDayNP(r, emp.workplace)){
-    return {day:`${day}(0.5)${monthShort(r._date)}`,status:"HALF-NP",date:toDateForSort(r._date)};
-   }
+   const status=getPunchMissingCode(r,emp.workplace);
+   if(status==="NP"||status==="NOP")return {day,status,date:toDateForSort(r._date)};
+   if(status==="HALF-NP")return {day:`${day}(0.5)${monthShort(r._date)}`,status,date:toDateForSort(r._date)};
    return null;
   }).filter(Boolean);
 
