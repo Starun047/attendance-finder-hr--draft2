@@ -252,7 +252,12 @@ function applyPunchBasedAttendance(){
     if(event.direction==="IN"&&nextDay)break;
     if(event.direction==="OUT")finalOut=event;
    }
-   row._punchStatus=finalOut?"PRESENT":"NOP";row._shiftDetected=shift;row._shiftEndMinutes=shiftEnd;
+   // An evening IN alone is not sufficient proof of a Night shift.
+   // Confirm it only when a real OUT appears after midnight; SE placeholders are excluded.
+   const detectedShift=(shift==="NIGHT" && (!finalOut || finalOut.dateKey===dateKey))?"UNCONFIRMED":shift;
+   row._punchStatus=finalOut?"PRESENT":"NOP";
+   row._shiftDetected=detectedShift;
+   row._shiftEndMinutes=detectedShift==="UNCONFIRMED"?null:shiftEnd;
    row._punchInTime=formatTime(firstIn.minutes);row._punchOutTime=finalOut?formatTime(finalOut.minutes):"";
    row._punchOutNextDay=finalOut?finalOut.dateKey!==dateKey:false;
   }
