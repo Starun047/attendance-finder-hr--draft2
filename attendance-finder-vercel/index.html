@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Late Attendance Finder</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+<link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+<div class="container">
+<div class="page-header">
+  <h1>Late Attendance Finder</h1>
+  <button type="button" class="secondary how-btn" id="howToUseBtn">How to Use / Process</button>
+</div>
+
+<div class="how-modal hidden" id="howToUseModal" role="dialog" aria-modal="true" aria-labelledby="howTitle">
+  <div class="how-content">
+    <button type="button" class="secondary how-close" id="howToCloseBtn">Close</button>
+    <h2 id="howTitle">How to Use – Late Attendance Finder</h2>
+    <ol>
+      <li>Upload the <strong>Master Sheet</strong> and the <strong>Records Sheet</strong>.</li>
+      <li>Select the Records Sheet tab and In-Time column if needed.</li>
+      <li>Click <strong>Find Late Arrivals</strong> to process attendance.</li>
+      <li>Late hours are counted only on each employee’s scheduled working days and only when InTime is after <strong>9:20 AM</strong>.</li>
+      <li>Actual Time is fixed at <strong>9:00 AM</strong>. Late By is calculated from 9:00 AM.</li>
+      <li>Total deduction is Total Hours Late ÷ 4, rounded down to a whole number.</li>
+      <li>Use the download buttons to export employee-wise, reporting-authority, master-sheet deduction, and NP/NOP reports.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h3>1. Master Sheet</h3>
+    <input type="file" id="masterFile" accept=".xlsx,.xls,.csv">
+    
+  </div>
+  <div class="card">
+    <h3>2. Records Sheet</h3>
+    <input type="file" id="recordsFile" accept=".xlsx,.xls,.csv">
+    
+  </div>
+</div>
+
+<div class="settings" style="margin-top:18px">
+<h3>Exclude Dates from NP / NOP Calculation</h3>
+
+<label for="excludeDatePicker">Select date to exclude</label>
+<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+<input id="excludeDatePicker" type="date" style="padding:10px;border:1px solid #cbd5e1;border-radius:7px">
+<button type="button" class="secondary" id="addExcludeDateBtn">Add Date</button>
+<button type="button" class="secondary" id="clearExcludeDatesBtn">Clear Dates</button>
+</div>
+<div style="margin-top:12px"><strong>Selected dates to exclude:</strong></div>
+<div id="excludedDateList" style="padding:10px;border:1px solid #cbd5e1;border-radius:7px;min-height:40px;background:#fff">No dates selected</div>
+<input id="excludeDates" type="hidden" value="">
+
+</div>
+
+<div class="settings" style="margin-top:18px">
+<h3>Filter Settings</h3>
+<div class="settings-grid">
+  <div><label>Records Sheet</label><select id="recordSheet"></select></div>
+  <div><label>In-Time Column</label><select id="timeColumn"></select></div>
+  <div><label>Fixed Filter</label><input type="text" value="09:21 to 11:59" readonly style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:7px;background:#f1f5f9"></div>
+  <div><label>Rule</label><input type="text" value="Include 09:21 and later, up to 11:59" readonly style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:7px;background:#f1f5f9"></div>
+</div>
+<button id="searchBtn">Find Late Arrivals</button>
+<button class="secondary" id="downloadBtn">Download Employee Sheets (Excel)</button>
+<button class="secondary" id="authorityBtn">Download Late Comings by Reporting Authority</button>
+<button class="secondary" id="masterOrderBtn">Download Master Sheet + Total Deductions</button>
+<details id="noPunchDateFilter" style="margin:12px 0 4px;padding:12px 14px;border:1px solid #d8e2f2;border-radius:10px;background:#fff">
+ <summary style="cursor:pointer;font-weight:700;color:#29436d;font-size:13px">No Punch Date Filter (optional)</summary>
+ <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px">
+  <div><label for="noPunchFromDate">From date</label><input id="noPunchFromDate" type="date" style="width:100%"></div>
+  <div><label for="noPunchToDate">To date</label><input id="noPunchToDate" type="date" style="width:100%"></div>
+ </div>
+ <div class="note">Leave both dates blank to download all NP/NOP records. Select only a From date to include that date onward, or select both dates for a specific range.</div>
+ <button type="button" class="secondary" id="clearNoPunchDateFilter" style="margin-top:8px">Clear Date Filter</button>
+</details>
+<button class="secondary" id="noPunchMasterOrderBtn">Download No Punches in Master Sheet Order</button>
+
+<div id="status" class="status">Please upload both files.</div>
+<div id="diagnostics" class="diagnostics hidden"></div>
+</div>
+
+<div id="results" class="hidden">
+<div class="summary">
+ <div class="box">Master Employees<strong id="masterCount">0</strong></div>
+ <div class="box">Matching IDs Found<strong id="matchedCount">0</strong></div>
+ <div class="box">Late Records<strong id="lateCount">0</strong></div>
+</div>
+<div class="table-wrap">
+<table id="resultTable"><thead></thead><tbody></tbody></table>
+<div id="paginationControls" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px">
+ <span id="pageInfo" style="font-size:13px;color:#53657f">Page 1</span>
+ <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+  <label for="pageSize" style="font-size:13px;color:#53657f">Rows per page</label>
+  <select id="pageSize" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff"><option value="30" selected>30</option><option value="20">20</option><option value="50">50</option><option value="100">100</option></select>
+  <button type="button" class="secondary" id="prevPageBtn" style="margin:0">Previous</button>
+  <button type="button" class="secondary" id="nextPageBtn" style="margin:0">Next</button>
+ </div>
+</div>
+</div>
+</div>
+</div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
