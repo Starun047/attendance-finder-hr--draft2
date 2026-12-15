@@ -264,16 +264,21 @@ function applyPunchBasedAttendance(){
     if(event.direction==="IN"){lastInAfterFirst=event;lastInIndex=i;}
    }
    // A later IN after the last OUT is normally unmatched.
-   // Reconcile a direction-label conflict only when DSR summary InTime matches
-   // the first Column P IN and DSR summary OutTime exactly matches that terminal
-   // Column P IN. This uses Column P's exact terminal time, with the summary as
-   // corroboration of the OUT direction for this row.
+   // Reconcile a terminal gate-direction conflict only when the DSR summary
+   // InTime matches the first Column P IN and its OutTime is the same minute as,
+   // or up to 2 minutes after, the last same-day Column P IN. This covers gate
+   // logs where the final swipe is labelled IN but the DSR's calculated OutTime
+   // is corroborated by the immediately adjacent terminal event.
    const unmatchedInAfterOut=!!lastInAfterFirst&&lastInIndex>finalOutIndex;
    const summaryIn=parseExcelTime(row._inTime),summaryOut=parseExcelTime(row._outTime);
+   const terminalGap=lastInAfterFirst?summaryOut-lastInAfterFirst.minutes:null;
    const summaryConfirmsTerminalOut=unmatchedInAfterOut &&
+    lastInAfterFirst.dateKey===dateKey &&
     summaryIn!==null && summaryIn===firstIn.minutes &&
-    summaryOut!==null && summaryOut===lastInAfterFirst.minutes;
-   const validOut=summaryConfirmsTerminalOut?lastInAfterFirst:(unmatchedInAfterOut?null:finalOut);
+    summaryOut!==null && terminalGap>=0 && terminalGap<=2;
+   const reconciledOut=summaryConfirmsTerminalOut
+    ? {...lastInAfterFirst,minutes:summaryOut,direction:"OUT"} : null;
+   const validOut=reconciledOut||(unmatchedInAfterOut?null:finalOut);
    // An evening IN alone is not sufficient proof of a Night shift.
    // Confirm it only when a real OUT appears after midnight; SE placeholders are excluded.
    const detectedShift=(shift==="NIGHT" && (!validOut || validOut.dateKey===dateKey))?"UNCONFIRMED":shift;
