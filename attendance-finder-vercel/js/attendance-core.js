@@ -253,9 +253,17 @@ function applyPunchBasedAttendance(){
     if(event.direction==="OUT"){finalOut=event;finalOutIndex=i;}
     if(event.direction==="IN"){lastInAfterFirst=event;lastInIndex=i;}
    }
-   // A later IN after the last OUT is an unmatched punch: do not reuse an earlier OUT.
+   // A later IN after the last OUT is normally unmatched.
+   // Reconcile a direction-label conflict only when DSR summary InTime matches
+   // the first Column P IN and DSR summary OutTime exactly matches that terminal
+   // Column P IN. This uses Column P's exact terminal time, with the summary as
+   // corroboration of the OUT direction for this row.
    const unmatchedInAfterOut=!!lastInAfterFirst&&lastInIndex>finalOutIndex;
-   const validOut=unmatchedInAfterOut?null:finalOut;
+   const summaryIn=parseExcelTime(row._inTime),summaryOut=parseExcelTime(row._outTime);
+   const summaryConfirmsTerminalOut=unmatchedInAfterOut &&
+    summaryIn!==null && summaryIn===firstIn.minutes &&
+    summaryOut!==null && summaryOut===lastInAfterFirst.minutes;
+   const validOut=summaryConfirmsTerminalOut?lastInAfterFirst:(unmatchedInAfterOut?null:finalOut);
    // An evening IN alone is not sufficient proof of a Night shift.
    // Confirm it only when a real OUT appears after midnight; SE placeholders are excluded.
    const detectedShift=(shift==="NIGHT" && (!validOut || validOut.dateKey===dateKey))?"UNCONFIRMED":shift;
