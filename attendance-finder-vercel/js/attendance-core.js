@@ -291,16 +291,22 @@ function applyPunchBasedAttendance(){
  }
 }
 function getPunchMissingCode(row,workplace){
- // Column P is authoritative; never classify from the DSR's summary InTime/OutTime cells.
- if(row._punchStatus==="NP")return "NP";
- if(row._punchStatus==="NOP")return "NOP";
- if(row._punchStatus==="PRESENT"){
-  const actualIn=parseExcelTime(row._punchInTime);
-  const actualOut=parseExcelTime(row._punchOutTime);
-  // Preserve the existing half-day rule using actual punches; an overnight OUT is not an early same-day exit.
-  if(actualIn!==null && actualOut!==null &&
-     (actualIn>=12*60 || (!row._punchOutNextDay && actualOut<=13*60)))return "HALF-NP";
- }
+ // Column P is used only for shift identification.
+ // DSR InTime and OutTime are authoritative for attendance / NP / NOP.
+ const actualIn=parseExcelTime(row._inTime);
+ const actualOut=parseExcelTime(row._outTime);
+
+ // A recorded DSR IN is evidence that the employee attended; never mark it NP.
+ if(actualIn===null && actualOut===null)return "NP";
+ if(actualIn!==null && actualOut===null)return "NOP";
+
+ // An OUT without an IN is incomplete punch data, but it is not a No Punch day.
+ // Preserve the existing rule that does not assign NP/NOP for this case.
+ if(actualIn===null && actualOut!==null)return "";
+
+ // Keep the existing half-day conditions, using DSR times only.
+ // If OUT is earlier than IN, it is an overnight shift exit, not an early same-day departure.
+ if(actualIn>=12*60 || (actualOut>=actualIn && actualOut<=13*60))return "HALF-NP";
  return "";
 }
 function runSearch(){
