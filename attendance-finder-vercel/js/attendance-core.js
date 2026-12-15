@@ -291,23 +291,36 @@ function applyPunchBasedAttendance(){
  }
 }
 function getPunchMissingCode(row,workplace){
- // Column P is used only for shift identification.
- // DSR InTime and OutTime are authoritative for attendance / NP / NOP.
+ // Primary source for NP / NOP: the DSR InTime and OutTime columns.
  const actualIn=parseExcelTime(row._inTime);
  const actualOut=parseExcelTime(row._outTime);
+ const hasIn=row._inTime!==null && row._inTime!==undefined &&
+  String(row._inTime).trim()!=="" && actualIn!==null;
+ const hasOut=row._outTime!==null && row._outTime!==undefined &&
+  String(row._outTime).trim()!=="" && actualOut!==null;
 
- // A recorded DSR IN is evidence that the employee attended; never mark it NP.
- if(actualIn===null && actualOut===null)return "NP";
- if(actualIn!==null && actualOut===null)return "NOP";
+ // When both DSR times are valid, use them directly without consulting Column P.
+ if(hasIn&&hasOut){
+  // Preserve the existing half-day conditions using DSR times only.
+  // An OUT earlier than IN is an overnight exit, not an early same-day departure.
+  if(actualIn>=12*60 || (actualOut>=actualIn && actualOut<=13*60))return "HALF-NP";
+  return "";
+ }
 
- // An OUT without an IN is incomplete punch data, but it is not a No Punch day.
- // Preserve the existing rule that does not assign NP/NOP for this case.
- if(actualIn===null && actualOut!==null)return "";
+ // If the DSR pair is incomplete or invalid, use Column P to verify attendance.
+ // A genuine IN + matching OUT means attended; do not add NP / NOP.
+ if(row._punchStatus==="PRESENT")return "";
+ // A genuine IN without a matching OUT is NOP.
+ if(row._punchStatus==="NOP")return "NOP";
+ // No genuine attendance punches in Column P is NP.
+ if(row._punchStatus==="NP")return "NP";
+ // An OUT-only event still proves a punch occurred, but the pair is incomplete.
+ if(row._punchStatus==="OUT_ONLY")return "NOP";
 
- // Keep the existing half-day conditions, using DSR times only.
- // If OUT is earlier than IN, it is an overnight shift exit, not an early same-day departure.
- if(actualIn>=12*60 || (actualOut>=actualIn && actualOut<=13*60))return "HALF-NP";
- return "";
+ // Fallback only when Column P is unavailable or could not be parsed.
+ if(hasIn)return "NOP";
+ if(hasOut)return "NOP";
+ return "NP";
 }
 function runSearch(){
  currentPage=1;
