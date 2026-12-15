@@ -244,22 +244,26 @@ function applyPunchBasedAttendance(){
    const firstIn=inEvents[0],shift=classifyPunchShift(firstIn.minutes),shiftEnd=getPunchShiftEndMinutes(shift);
    const nextDate=addPunchDays(row._date,1),nextDateKey=nextDate?punchDateKey(nextDate):"";
    const firstIndex=chronological.findIndex(e=>e.dateKey===dateKey&&e.minutes===firstIn.minutes&&e.direction==="IN");
-   let finalOut=null;
+   let finalOut=null,finalOutIndex=-1,lastInAfterFirst=null,lastInIndex=-1;
    for(let i=firstIndex+1;i<chronological.length;i++){
     const event=chronological[i],sameDay=event.dateKey===dateKey,nextDay=event.dateKey===nextDateKey;
     if(!sameDay&&!nextDay)break;
     if(nextDay&&event.minutes>6*60+30)break;
     if(event.direction==="IN"&&nextDay)break;
-    if(event.direction==="OUT")finalOut=event;
+    if(event.direction==="OUT"){finalOut=event;finalOutIndex=i;}
+    if(event.direction==="IN"){lastInAfterFirst=event;lastInIndex=i;}
    }
+   // A later IN after the last OUT is an unmatched punch: do not reuse an earlier OUT.
+   const unmatchedInAfterOut=!!lastInAfterFirst&&lastInIndex>finalOutIndex;
+   const validOut=unmatchedInAfterOut?null:finalOut;
    // An evening IN alone is not sufficient proof of a Night shift.
    // Confirm it only when a real OUT appears after midnight; SE placeholders are excluded.
-   const detectedShift=(shift==="NIGHT" && (!finalOut || finalOut.dateKey===dateKey))?"UNCONFIRMED":shift;
-   row._punchStatus=finalOut?"PRESENT":"NOP";
+   const detectedShift=(shift==="NIGHT" && (!validOut || validOut.dateKey===dateKey))?"UNCONFIRMED":shift;
+   row._punchStatus=validOut?"PRESENT":"NOP";
    row._shiftDetected=detectedShift;
    row._shiftEndMinutes=detectedShift==="UNCONFIRMED"?null:shiftEnd;
-   row._punchInTime=formatTime(firstIn.minutes);row._punchOutTime=finalOut?formatTime(finalOut.minutes):"";
-   row._punchOutNextDay=finalOut?finalOut.dateKey!==dateKey:false;
+   row._punchInTime=formatTime(firstIn.minutes);row._punchOutTime=validOut?formatTime(validOut.minutes):"";
+   row._punchOutNextDay=validOut?validOut.dateKey!==dateKey:false;
   }
  }
 }
