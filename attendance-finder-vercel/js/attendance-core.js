@@ -240,7 +240,16 @@ function applyPunchBasedAttendance(){
   for(const [dateKey,row] of rowByDate.entries()){
    const dayEvents=chronological.filter(e=>e.dateKey===dateKey);
    const inEvents=dayEvents.filter(e=>e.direction==="IN").sort((a,b)=>a.minutes-b.minutes);
-   if(!inEvents.length){row._punchStatus="NP";row._shiftDetected="";row._punchInTime="";row._punchOutTime="";continue;}
+   if(!inEvents.length){
+    const outEvents=dayEvents.filter(e=>e.direction==="OUT");
+    // An OUT-only date can be the next-calendar-day close of a previous night's shift.
+    // NP is only appropriate when Column P contains neither a genuine IN nor a genuine OUT.
+    row._punchStatus=outEvents.length?"OUT_ONLY":"NP";
+    row._shiftDetected="";row._punchInTime="";
+    row._punchOutTime=outEvents.length?formatTime(outEvents[outEvents.length-1].minutes):"";
+    row._punchOutNextDay=false;
+    continue;
+   }
    const firstIn=inEvents[0],shift=classifyPunchShift(firstIn.minutes),shiftEnd=getPunchShiftEndMinutes(shift);
    const nextDate=addPunchDays(row._date,1),nextDateKey=nextDate?punchDateKey(nextDate):"";
    const firstIndex=chronological.findIndex(e=>e.dateKey===dateKey&&e.minutes===firstIn.minutes&&e.direction==="IN");
@@ -248,7 +257,8 @@ function applyPunchBasedAttendance(){
    for(let i=firstIndex+1;i<chronological.length;i++){
     const event=chronological[i],sameDay=event.dateKey===dateKey,nextDay=event.dateKey===nextDateKey;
     if(!sameDay&&!nextDay)break;
-    if(nextDay&&event.minutes>6*60+30)break;
+    // Accept a real overnight OUT through 07:00; DSRs may contain verified 06:52 exits.
+    if(nextDay&&event.minutes>7*60)break;
     if(event.direction==="IN"&&nextDay)break;
     if(event.direction==="OUT"){finalOut=event;finalOutIndex=i;}
     if(event.direction==="IN"){lastInAfterFirst=event;lastInIndex=i;}
