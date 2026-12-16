@@ -348,10 +348,12 @@ function getPunchMissingCode(row,workplace){
  if(hasIn&&hasOut){
   let workMinutes=actualOut-actualIn;
   if(workMinutes<0)workMinutes+=24*60;
-  // Duration bands for valid DSR IN/OUT pairs:
-  // below 4 hours = full-day NP; 4:00–6:00 inclusive = HALF-NP; above 6 hours = Present.
-  if(workMinutes<4*60)return "NP";
-  if(workMinutes<=6*60)return "HALF-NP";
+  // Round recorded duration to the nearest whole hour before applying attendance bands.
+  const roundedWorkHours=Math.round(workMinutes/60);
+  // Rounded below 4 hours = full-day NP; rounded 4–6 hours inclusive = HALF-NP;
+  // rounded above 6 hours = Present.
+  if(roundedWorkHours<4)return "NP";
+  if(roundedWorkHours<=6)return "HALF-NP";
   return "";
  }
 
