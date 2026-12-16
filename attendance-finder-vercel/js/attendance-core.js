@@ -237,7 +237,25 @@ function applyPunchBasedAttendance(){
   const uniqueEvents=new Map();
   for(const event of events){const key=[event.dateKey,event.minutes,event.direction,event.label.toLowerCase()].join("|");if(!uniqueEvents.has(key))uniqueEvents.set(key,event);}
   const chronological=[...uniqueEvents.values()].sort((a,b)=>{const da=toDateForSort(a.date),db=toDateForSort(b.date);return (da.getTime()+a.minutes*60000)-(db.getTime()+b.minutes*60000);});
+  // Pre-identify every early-morning OUT that closes a previous date's IN.
+  // This is done before per-date classification so results do not depend on row iteration order.
   const consumedOvernightOutKeys=new Set();
+  for(let i=0;i<chronological.length;i++){
+   const startEvent=chronological[i];
+   if(startEvent.direction!=="IN")continue;
+   const nextDate=addPunchDays(startEvent.date,1);
+   const nextDateKey=nextDate?punchDateKey(nextDate):"";
+   for(let j=i+1;j<chronological.length;j++){
+    const candidate=chronological[j];
+    if(candidate.dateKey===startEvent.dateKey)continue;
+    if(candidate.dateKey!==nextDateKey)break;
+    if(candidate.minutes>7*60)break;
+    if(candidate.direction==="IN")break;
+    if(candidate.direction==="OUT"){
+     consumedOvernightOutKeys.add([candidate.dateKey,candidate.minutes,candidate.direction,candidate.label.toLowerCase()].join("|"));
+    }
+   }
+  }
   for(const [dateKey,row] of rowByDate.entries()){
    const dayEvents=chronological.filter(e=>e.dateKey===dateKey);
    const inEvents=dayEvents.filter(e=>e.direction==="IN").sort((a,b)=>a.minutes-b.minutes);
@@ -310,9 +328,13 @@ function getPunchMissingCode(row,workplace){
 
  // When both DSR times are valid, use them directly without consulting Column P.
  if(hasIn&&hasOut){
-  // Preserve the existing half-day conditions using DSR times only.
-  // An OUT earlier than IN is an overnight exit, not an early same-day departure.
-  if(actualIn>=12*60 || (actualOut>=actualIn && actualOut<=13*60))return "HALF-NP";
+  const detectedShift=String(row._shiftDetected||"");
+  const isScheduledNonGeneralShift=["MORNING","AFTERNOON","NIGHT"].includes(detectedShift);
+  const isOvernight=actualOut<actualIn;
+  // Do not label a valid overnight or scheduled MRNG / Afternoon / Night shift as half-day
+  // merely because its clock-time IN is after 12:00.
+  if(!isOvernight&&!isScheduledNonGeneralShift&&
+     (actualIn>=12*60 || (actualOut>=actualIn && actualOut<=13*60)))return "HALF-NP";
   return "";
  }
 
