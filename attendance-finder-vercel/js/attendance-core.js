@@ -219,6 +219,18 @@ function getPunchShiftEndMinutes(shift){
  if(shift==="NIGHT"||shift==="OVERNIGHT")return 2*60+30;
  return 18*60+30;
 }
+function getPunchShiftDisplayLabel(shift){
+ const labels={
+  MORNING:"MRNG",
+  GENERAL:"GS",
+  PRODUCTION:"PRODUCTION",
+  AFTERNOON:"AFTERNOON",
+  NIGHT:"NS",
+  OVERNIGHT:"UNCONFIRMED",
+  UNCONFIRMED:"UNCONFIRMED"
+ };
+ return labels[shift]||"";
+}
 function applyPunchBasedAttendance(){
  for(const [employeeId,rows] of employeeAllRows.entries()){
   const rowByDate=new Map(),events=[];
@@ -311,6 +323,12 @@ function applyPunchBasedAttendance(){
    const detectedShift=(shift==="NIGHT" && (!validOut || validOut.dateKey===dateKey))?"UNCONFIRMED":shift;
    row._punchStatus=validOut?"PRESENT":"NOP";
    row._shiftDetected=detectedShift;
+   // Reflect the Column P-derived shift in the exported Shift field.
+   // The 06:01 IN moved from the prior row by the midnight rollover is a new MRNG shift.
+   if(Object.prototype.hasOwnProperty.call(row,"Shift")){
+    const shiftLabel=getPunchShiftDisplayLabel(detectedShift);
+    if(shiftLabel)row["Shift"]=shiftLabel;
+   }
    row._shiftEndMinutes=detectedShift==="UNCONFIRMED"?null:shiftEnd;
    row._punchInTime=formatTime(firstIn.minutes);row._punchOutTime=validOut?formatTime(validOut.minutes):"";
    row._punchOutNextDay=validOut?validOut.dateKey!==dateKey:false;
