@@ -240,7 +240,13 @@ function applyPunchBasedAttendance(){
    rowByDate.set(punchDateKey(rowDate),row);
    let dayOffset=0,previousMinutes=null;
    for(const event of parsePunchRecordEvents(row._punchRecords)){
-    if(previousMinutes!==null && previousMinutes-event.minutes>=6*60)dayOffset++;
+    const standardMidnightRollover=previousMinutes!==null && previousMinutes-event.minutes>=6*60;
+    // A morning-shift employee can leave at 02:30 AM the following day.
+    // Treat 05:00–09:00 followed by 00:00–02:30 as a next-day punch as well.
+    const earlyMorningShiftRollover=previousMinutes!==null &&
+     previousMinutes>=5*60 && previousMinutes<=9*60 &&
+     event.minutes<=2*60+30 && previousMinutes>event.minutes;
+    if(standardMidnightRollover||earlyMorningShiftRollover)dayOffset++;
     const actualDate=addPunchDays(rowDate,dayOffset);if(!actualDate)continue;
     events.push({date:actualDate,dateKey:punchDateKey(actualDate),minutes:event.minutes,direction:event.direction,label:event.label});
     previousMinutes=event.minutes;
@@ -344,8 +350,16 @@ function getPunchMissingCode(row,workplace){
  const hasOut=row._outTime!==null && row._outTime!==undefined &&
   String(row._outTime).trim()!=="" && actualOut!==null;
 
- // When both DSR times are valid, use them directly without consulting Column P.
+ // When both DSR times are valid, use them directly for normal same-day pairs.
+ // If OUT clock-time is earlier than IN, verify the overnight pairing in Column P:
+ // an early OUT may belong to the previous day's shift, while the new IN remains NOP.
  if(hasIn&&hasOut){
+  if(actualOut<actualIn){
+   if(row._punchStatus==="NOP")return "NOP";
+   if(row._punchStatus==="NP")return "NP";
+   if(row._punchStatus==="OUT_ONLY")return "NOP";
+   if(row._punchStatus==="SHIFT_OUT_ONLY")return "";
+  }
   let workMinutes=actualOut-actualIn;
   if(workMinutes<0)workMinutes+=24*60;
   // Round recorded duration to the nearest whole hour before applying attendance bands.
