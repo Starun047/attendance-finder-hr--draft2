@@ -349,6 +349,10 @@ function getPunchMissingCode(row,workplace){
   const detectedShift=String(row._shiftDetected||"");
   const isScheduledNonGeneralShift=["MORNING","AFTERNOON","NIGHT"].includes(detectedShift);
   const isOvernight=actualOut<actualIn;
+  let workMinutes=actualOut-actualIn;
+  if(workMinutes<0)workMinutes+=24*60;
+  // A valid DSR IN/OUT pair with less than four hours between punches is HALF-NP.
+  if(workMinutes<4*60)return "HALF-NP";
   // Do not label a valid overnight or scheduled MRNG / Afternoon / Night shift as half-day
   // merely because its clock-time IN is after 12:00.
   if(!isOvernight&&!isScheduledNonGeneralShift&&
