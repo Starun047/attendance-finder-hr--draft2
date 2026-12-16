@@ -237,14 +237,18 @@ function applyPunchBasedAttendance(){
   const uniqueEvents=new Map();
   for(const event of events){const key=[event.dateKey,event.minutes,event.direction,event.label.toLowerCase()].join("|");if(!uniqueEvents.has(key))uniqueEvents.set(key,event);}
   const chronological=[...uniqueEvents.values()].sort((a,b)=>{const da=toDateForSort(a.date),db=toDateForSort(b.date);return (da.getTime()+a.minutes*60000)-(db.getTime()+b.minutes*60000);});
+  const consumedOvernightOutKeys=new Set();
   for(const [dateKey,row] of rowByDate.entries()){
    const dayEvents=chronological.filter(e=>e.dateKey===dateKey);
    const inEvents=dayEvents.filter(e=>e.direction==="IN").sort((a,b)=>a.minutes-b.minutes);
    if(!inEvents.length){
     const outEvents=dayEvents.filter(e=>e.direction==="OUT");
-    // An OUT-only date can be the next-calendar-day close of a previous night's shift.
-    // NP is only appropriate when Column P contains neither a genuine IN nor a genuine OUT.
-    row._punchStatus=outEvents.length?"OUT_ONLY":"NP";
+    const allOutsClosePreviousShift=outEvents.length>0&&outEvents.every(e=>
+     consumedOvernightOutKeys.has([e.dateKey,e.minutes,e.direction,e.label.toLowerCase()].join("|"))
+    );
+    // If this date's OUTs have already closed a previous date's shift,
+    // do not create a second NOP/NP entry for the same attendance.
+    row._punchStatus=allOutsClosePreviousShift?"SHIFT_OUT_ONLY":(outEvents.length?"OUT_ONLY":"NP");
     row._shiftDetected="";row._punchInTime="";
     row._punchOutTime=outEvents.length?formatTime(outEvents[outEvents.length-1].minutes):"";
     row._punchOutNextDay=false;
@@ -279,6 +283,11 @@ function applyPunchBasedAttendance(){
    const reconciledOut=summaryConfirmsTerminalOut
     ? {...lastInAfterFirst,minutes:summaryOut,direction:"OUT"} : null;
    const validOut=reconciledOut||(unmatchedInAfterOut?null:finalOut);
+   // Mark a real next-calendar-day OUT as consumed by the previous date's shift.
+   // This prevents the same OUT-only date from receiving its own NOP later.
+   if(validOut&&validOut.direction==="OUT"&&validOut.dateKey!==dateKey){
+    consumedOvernightOutKeys.add([validOut.dateKey,validOut.minutes,validOut.direction,validOut.label.toLowerCase()].join("|"));
+   }
    // An evening IN alone is not sufficient proof of a Night shift.
    // Confirm it only when a real OUT appears after midnight; SE placeholders are excluded.
    const detectedShift=(shift==="NIGHT" && (!validOut || validOut.dateKey===dateKey))?"UNCONFIRMED":shift;
@@ -312,6 +321,8 @@ function getPunchMissingCode(row,workplace){
  if(row._punchStatus==="PRESENT")return "";
  // A genuine IN without a matching OUT is NOP.
  if(row._punchStatus==="NOP")return "NOP";
+ // This OUT has already closed the previous calendar day's shift; no second status.
+ if(row._punchStatus==="SHIFT_OUT_ONLY")return "";
  // No genuine attendance punches in Column P is NP.
  if(row._punchStatus==="NP")return "NP";
  // An OUT-only event still proves a punch occurred, but the pair is incomplete.
